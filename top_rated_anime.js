@@ -11,7 +11,7 @@
 
 import * as readline from "readline";
 import { fetchAnimeBySeasonAndYear, getTopRatedAnime } from "./anilist_client.js";
-import { getGeminiRecommendations, isGeminiConfigured } from "./gemini_recommender.js";
+import { getAiRecommendations, isAiConfigured } from "./ai_recommender.js";
 
 // Create readline interface for user input
 const rl = readline.createInterface({
@@ -74,7 +74,7 @@ async function main() {
   try {
     console.log("Welcome to the Anime Season Top Rated Finder!");
     console.log("This tool finds the highest rated anime using the AniList API.");
-    console.log("Optional: add Gemini AI re-ranking with your personal taste.\n");
+    console.log("Optional: add AI re-ranking with your personal taste.\n");
 
     // Get user input for year
     const yearInput = await askQuestion("Enter a year (e.g., 2023, 2024): ");
@@ -108,26 +108,26 @@ async function main() {
 
     displayResults(season, year, topAnime, topN);
 
-    const useAiInput = await askQuestion("Use Gemini AI to personalize this list? (y/n): ");
+    const useAiInput = await askQuestion("Use AI to personalize this list? (y/n): ");
     const useAi = useAiInput.trim().toLowerCase() === "y";
 
     if (useAi) {
-      if (!isGeminiConfigured()) {
-        console.log("GEMINI_API_KEY is not set. Falling back to score-based mode.");
+      if (!isAiConfigured()) {
+        console.log("GROQ_API_KEY is not set. Falling back to score-based mode.");
       }
 
       const userTaste = await askQuestion("Describe your anime taste in one sentence: ");
 
       try {
-        const aiResult = await getGeminiRecommendations(userTaste.trim(), topAnime);
+        const aiResult = await getAiRecommendations(userTaste.trim(), topAnime);
         console.log();
         displayAiRecommendations(aiResult, topAnime);
 
-        if (aiResult.source !== "gemini") {
-          console.log("Tip: set GEMINI_API_KEY to enable real AI responses.");
+        if (aiResult.source !== "groq") {
+          console.log("Tip: set GROQ_API_KEY to enable real AI responses.");
         }
       } catch (aiError) {
-        console.error(`Gemini error: ${aiError.message}`);
+        console.error(`AI error: ${aiError.message}`);
         console.log("Showing score-based ranking only.");
       }
     } else {
