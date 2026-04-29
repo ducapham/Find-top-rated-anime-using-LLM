@@ -10,6 +10,8 @@
  */
 
 import * as readline from "readline";
+import { fetchAnimeBySeasonAndYear, getTopRatedAnime } from "./anilist_client.js";
+import { getGeminiRecommendations, isGeminiConfigured } from "./gemini_recommender.js";
 
 // Create readline interface for user input
 const rl = readline.createInterface({
@@ -20,71 +22,6 @@ const rl = readline.createInterface({
 // Function to get user input
 function askQuestion(query) {
   return new Promise(resolve => rl.question(query, resolve));
-}
-
-// Fetch anime data from AniList API using GraphQL
-async function fetchAnimeBySeasonAndYear(season, year) {
-  const query = `
-    query ($season: MediaSeason, $year: Int, $page: Int, $perPage: Int) {
-      Page(page: $page, perPage: $perPage) {
-        media(season: $season, seasonYear: $year, type: ANIME, sort: POPULARITY_DESC) {
-          id
-          title {
-            romaji
-            english
-          }
-          averageScore
-          popularity
-          genres
-          episodes
-          format
-        }
-      }
-    }
-  `;
-
-  const variables = {
-    season: season,
-    year: year,
-    page: 1,
-    perPage: 50,
-  };
-
-  const response = await fetch("https://graphql.anilist.co", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify({
-      query: query,
-      variables: variables,
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch anime data: ${response.status}`);
-  }
-
-  const data = await response.json();
-  return data.data.Page.media;
-}
-
-// Get top N highest rated anime from the list
-function getTopRatedAnime(animeList, topN) {
-  const validAnime = animeList.filter(anime => anime.averageScore);
-
-  return validAnime
-    .sort((a, b) => b.averageScore - a.averageScore)
-    .slice(0, topN)
-    .map(anime => ({
-      title: anime.title.english || anime.title.romaji,
-      score: anime.averageScore,
-      popularity: anime.popularity,
-      genres: anime.genres,
-      episodes: anime.episodes,
-      format: anime.format,
-    }));
 }
 
 // Display results
@@ -111,11 +48,33 @@ function displayResults(season, year, topAnime, topN) {
   console.log("=".repeat(90) + "\n");
 }
 
+function displayAiRecommendations(aiResult, fallbackTopAnime) {
+  console.log("AI-POWERED RECOMMENDATIONS");
+  console.log("-".repeat(90));
+
+  if (!aiResult || !Array.isArray(aiResult.recommendations) || aiResult.recommendations.length === 0) {
+    console.log("No AI recommendations returned. Using score-based ranking.\n");
+    return;
+  }
+
+  for (const rec of aiResult.recommendations) {
+    const matchingAnime = fallbackTopAnime.find(a => a.title === rec.title);
+    const scoreText = matchingAnime ? `${matchingAnime.score}/100` : "N/A";
+    const confidenceText = typeof rec.confidence === "number" ? rec.confidence.toFixed(2) : "N/A";
+
+    console.log(`${rec.rank || "?"}. ${rec.title}`);
+    console.log(`   Why: ${rec.reason || "No reason provided."}`);
+    console.log(`   Confidence: ${confidenceText} | Score: ${scoreText}`);
+    console.log();
+  }
+}
+
 // Main program
 async function main() {
   try {
     console.log("Welcome to the Anime Season Top Rated Finder!");
-    console.log("This tool finds the highest rated anime using the AniList API.\n");
+    console.log("This tool finds the highest rated anime using the AniList API.");
+    console.log("Optional: add Gemini AI re-ranking with your personal taste.\n");
 
     // Get user input for year
     const yearInput = await askQuestion("Enter a year (e.g., 2023, 2024): ");
@@ -148,6 +107,32 @@ async function main() {
     const topAnime = getTopRatedAnime(seasonData, topN);
 
     displayResults(season, year, topAnime, topN);
+
+    const useAiInput = await askQuestion("Use Gemini AI to personalize this list? (y/n): ");
+    const useAi = useAiInput.trim().toLowerCase() === "y";
+
+    if (useAi) {
+      if (!isGeminiConfigured()) {
+        console.log("GEMINI_API_KEY is not set. Falling back to score-based mode.");
+      }
+
+      const userTaste = await askQuestion("Describe your anime taste in one sentence: ");
+
+      try {
+        const aiResult = await getGeminiRecommendations(userTaste.trim(), topAnime);
+        console.log();
+        displayAiRecommendations(aiResult, topAnime);
+
+        if (aiResult.source !== "gemini") {
+          console.log("Tip: set GEMINI_API_KEY to enable real AI responses.");
+        }
+      } catch (aiError) {
+        console.error(`Gemini error: ${aiError.message}`);
+        console.log("Showing score-based ranking only.");
+      }
+    } else {
+      console.log("Skipped AI personalization.");
+    }
   } catch (error) {
     console.error(`Error: ${error.message}`);
   } finally {
